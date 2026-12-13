@@ -655,16 +655,20 @@ static void render(uint32_t *px, float pitch, float roll, int span, int width, i
         }
     }
 
-    /* the horizon itself: detached from the flight-path symbol (the rungs' inner gap), 10% longer
-     * than the rungs, and with a downward tick at each outer end */
-    const float hlen = len * 1.10f;
-    rung(&c, &f, -hlen, -rung_gap, 0.f, 2.8f);
-    rung(&c, &f, rung_gap, hlen, 0.f, 2.8f);
-    for (int side = -1; side <= 1; side += 2) {
-        float ax, ay, bx, by;
-        project(&f, (float)side * hlen, 0.f, &ax, &ay);
-        project(&f, (float)side * hlen, tick, &bx, &by);
-        stroke(&c, ax, ay, bx, by, th);
+    /* the 0° line: it is the ladder's own horizon, so it scrolls with the pitch (the flight-path
+     * symbol stays at the centre), detached at the rungs' inner gap, 10% longer, with a downward
+     * tick at each outer end */
+    const float hly = pitch * k;
+    if (fabsf(hly) <= half_h - 4.f) {
+        const float hlen = len * 1.10f;
+        rung(&c, &f, -hlen, -rung_gap, hly, 2.8f);
+        rung(&c, &f, rung_gap, hlen, hly, 2.8f);
+        for (int side = -1; side <= 1; side += 2) {
+            float ax, ay, bx, by;
+            project(&f, (float)side * hlen, hly, &ax, &ay);
+            project(&f, (float)side * hlen, hly + tick, &bx, &by);
+            stroke(&c, ax, ay, bx, by, th);
+        }
     }
 
     /* the fixed flight-path symbol: a line with a W-shaped wiggle in it, as on the HUD */
