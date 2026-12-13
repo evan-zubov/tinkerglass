@@ -575,9 +575,24 @@ static float label_width(const char *text, float gh) {
     return w;
 }
 
+/* The gauge fill keeps the OSD colour through its safe half, then moves smoothly to red: the
+ * battery as it falls towards empty, the throttle as it climbs towards full. */
+static ink gauge_ink(int pct, int red_high) {
+    ink in = HUD;
+    float t = red_high ? ((float)pct - 50.f) / 50.f : (50.f - (float)pct) / 50.f;
+    if (t <= 0.f) return in;
+    if (t > 1.f) t = 1.f;
+    const ink red = { 1.f, 0.19f, 0.14f, 0.90f };
+    in.r += (red.r - in.r) * t;
+    in.g += (red.g - in.g) * t;
+    in.b += (red.b - in.b) * t;
+    return in;
+}
+
 /* A vertical bar gauge, as on the reference HUD: an outline, quarter ticks and a fill from the
- * bottom, with the percentage just above it. */
-static void gauge(canvas *c, float x, float y0, float y1, int pct) {
+ * bottom, with the percentage just above it. `red_high`: the fill reddens towards 100% (throttle)
+ * instead of towards 0% (battery). */
+static void gauge(canvas *c, float x, float y0, float y1, int pct, int red_high) {
     const float w = 11.f, th = 2.5f;
     frame id = { 0.f, 0.f, 0.f, 1.f };     /* screen-aligned text */
     if (pct < 0) pct = 0;
@@ -594,11 +609,12 @@ static void gauge(canvas *c, float x, float y0, float y1, int pct) {
     if (pct > 0) {
         /* whole pixels, once each: overlapping anti-aliased rows would make the bar's alpha
          * depend on where its top edge falls, i.e. on the value itself */
+        const ink fill = gauge_ink(pct, red_high);
         float top = y1 - (y1 - y0) * (float)pct / 100.f;
         int xa = (int)ceilf(x - w * 0.5f + 1.8f), xb = (int)floorf(x + w * 0.5f - 1.8f);
         int ya = (int)ceilf(top), yb = (int)floorf(y1) - 1;
         for (int y = ya; y <= yb; y++)
-            for (int xx = xa; xx <= xb; xx++) plot(c, xx, y, &HUD, 1.f);
+            for (int xx = xa; xx <= xb; xx++) plot(c, xx, y, &fill, 1.f);
     }
     char text[8];
     snprintf(text, sizeof text, "%d%%", pct);
@@ -695,8 +711,8 @@ static void render(uint32_t *px, float pitch, float roll, int span, int width, i
     /* battery on the left, throttle on the right */
     if (gauges) {
         const float gx = 58.f, gy0 = 190.f, gy1 = 470.f;
-        gauge(&c, gx, gy0, gy1, batt);
-        gauge(&c, (float)CARD_W - gx, gy0, gy1, thr);
+        gauge(&c, gx, gy0, gy1, batt, 0);
+        gauge(&c, (float)CARD_W - gx, gy0, gy1, thr, 1);
     }
 }
 
