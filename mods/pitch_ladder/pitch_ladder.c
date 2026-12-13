@@ -660,7 +660,7 @@ static void render(uint32_t *px, float pitch, float roll, int span, int width, i
      * it reaches another 10% further out, and each outer end carries a downward tick */
     const float hly = pitch * k;
     if (fabsf(hly) <= half_h - 4.f) {
-        float hlen = len * 1.10f * 1.10f;
+        float hlen = len * 1.10f * 1.10f * 0.95f;   /* the rungs' span +10%, +10%, now -5% */
         if (hlen > half_w - 6.f) hlen = half_w - 6.f;
         const float hgap = rung_gap * 0.5f;
         rung(&c, &f, -hlen, -hgap, hly, 2.8f);
