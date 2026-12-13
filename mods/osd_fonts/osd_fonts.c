@@ -166,6 +166,16 @@ static long long now_ms(void) {
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+/* colour=green: DJI's own art, tinted to the pitch ladder's green. The sheets are white glyphs
+ * on transparent, so scale the colour channels and keep the alpha. */
+static int g_green;
+static void tint_sheet(unsigned char *rgba, size_t bytes) {
+    for (size_t i = 0; i + 3 < bytes; i += 4) {
+        rgba[i + 0] = (unsigned char)((unsigned)rgba[i + 0] * 22u / 100u);
+        rgba[i + 2] = (unsigned char)((unsigned)rgba[i + 2] * 48u / 100u);
+    }
+}
+
 static void build_atlas(int i) {
     if (g_at[i].built) return;
     g_at[i].built = 1;                  /* tried once per settings change, even if it fails */
@@ -175,7 +185,7 @@ static void build_atlas(int i) {
     int canvas = canvas_of(name);
     dpack *text_pack = g_side[canvas].text;
     dpack *icon_pack = g_side[canvas].icons;
-    if (!text_pack && !icon_pack) return;
+    if (!text_pack && !icon_pack && !g_green) return;
 
     long long t0 = now_ms();
     /* The atlas has the shape of the sheet the symbols come from (a pack's icons layer or DJI's
@@ -227,6 +237,7 @@ static void build_atlas(int i) {
     unsigned char *stream = NULL;
     if (rgba) {
         compose(rgba, text, ts, icons, s);
+        if (g_green) tint_sheet(rgba, bytes);
         stream = ew_pack(rgba, bytes, &stream_len);
         free(rgba);
     }
@@ -342,10 +353,12 @@ static dpack *resolve(const char *kind, const char *value, int canvas, const cha
 }
 
 static void apply_config(void) {
-    char font[64] = "auto", icons[64] = "auto", files[256], data[256];
+    char font[64] = "auto", icons[64] = "auto", color[16] = "dji", files[256], data[256];
 
     H->cfg_get(NULL, "font", font, sizeof font);
     H->cfg_get(NULL, "icons", icons, sizeof icons);
+    H->cfg_get(NULL, "color", color, sizeof color);
+    g_green = !strcmp(color, "green");
     g_epoch++;
     g_enabled = 0;
     for (int c = 0; c < 2; c++) g_side[c].text = g_side[c].icons = NULL;
@@ -353,7 +366,7 @@ static void apply_config(void) {
     int have_files = H->path(TG_PATH_KIND_FILES, NULL, files, sizeof files) >= 0;
     int have_data = H->path(TG_PATH_KIND_DATA, NULL, data, sizeof data) >= 0;
 
-    if (!strcmp(font, "dji") && !strcmp(icons, "dji")) {
+    if (!g_green && !strcmp(font, "dji") && !strcmp(icons, "dji")) {
         TG_LOG(H, TG_INFO, "ready: DJI's own OSD atlases (nothing served)");
         return;
     }
@@ -363,7 +376,7 @@ static void apply_config(void) {
         g_side[c].icons = !strcmp(icons, "dji") ? NULL
                         : resolve("icons", icons, c, have_files ? files : NULL, NULL);
     }
-    if (!g_side[0].text && !g_side[0].icons && !g_side[1].text && !g_side[1].icons) {
+    if (!g_green && !g_side[0].text && !g_side[0].icons && !g_side[1].text && !g_side[1].icons) {
         TG_LOG(H, TG_WARN, "nothing to serve; DJI's atlases stay");
         return;
     }
@@ -380,6 +393,7 @@ static void apply_config(void) {
                c == CANVAS_BF ? "BF" : "INAV",
                g_side[c].text ? g_side[c].text->path : "-",
                g_side[c].icons ? g_side[c].icons->path : "DJI's");
+    if (g_green) TG_LOG(H, TG_INFO, "colour: green");
 }
 
 __attribute__((visibility("default"))) int tg_mod_init(const tg_host *host) {

@@ -4,9 +4,9 @@
   "sdk": "^1.0.0",
   "id": "osd_fonts",
   "name": "OSD Fonts",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "summary": "Choose the typefaces of the OSD: the flight controller's overlay (Betaflight / INAV) and the goggles' own readouts.",
-  "description": "Two independent parts. The overlay a Betaflight or INAV flight shows is drawn by the goggles from four bitmap font atlases (MxDisplayPortBF/INAV HD/Auto): the mod serves its own sheets in their place, and takes the typeface (the ASCII cells) and the symbols (units, batteries, arrows, artificial horizon) from independent sources: INAV's HD character set, Betaflight's MAX7456 fonts (betaflight, clarity, default, bold, digital, large, vision), a hyperlegible TTF, or your own font converted in the app - and, for the symbols, DJI's own art. 'auto' keeps each canvas in its own set. The goggles' own OSD text (the voltage, battery, timer and bitrate readouts) is drawn from four font faces: the mod serves their glyphs from an atlas - INAV's 24x36 set, Atkinson Hyperlegible or your own font - with DJI's spacing, and DJI's icons stay. The rest of the UI is not touched, and nothing is written to disk, so switching back to DJI's is exact.",
+  "description": "Two independent parts. The overlay a Betaflight or INAV flight shows is drawn by the goggles from four bitmap font atlases (MxDisplayPortBF/INAV HD/Auto): the mod serves its own sheets in their place, and takes the typeface (the ASCII cells) and the symbols (units, batteries, arrows, artificial horizon) from independent sources: INAV's HD character set, Betaflight's MAX7456 fonts (betaflight, clarity, default, bold, digital, large, vision), a hyperlegible TTF, or your own font converted in the app - and, for the symbols, DJI's own art. 'auto' keeps each canvas in its own set. The goggles' own OSD text (the voltage, battery, timer and bitrate readouts) is drawn from four font faces: the mod serves their glyphs from an atlas - INAV's 24x36 set, Atkinson Hyperlegible or your own font - with DJI's spacing, and DJI's icons stay. The colour is independent: DJI's white, or the pitch ladder's green - green keeps DJI's own art and only recolours it. The rest of the UI is not touched, and nothing is written to disk, so switching back to DJI's is exact.",
   "license": "AGPL-3.0-or-later",
   "maturity": "stable",
   "default": false,
@@ -79,6 +79,17 @@
       ],
       "help": "auto = the canvas's own symbols; dji = DJI's own art with your typeface (nothing of it is stored)."
     },
+    "color": {
+      "type": "enum",
+      "label": "OSD colour",
+      "default": "dji",
+      "live": true,
+      "options": [
+        "dji",
+        "green"
+      ],
+      "help": "dji = white, DJI's colour. green = the flight controller's OSD in the pitch ladder's green (the symbols and typeface still come from the settings below)."
+    },
     "goggles_font": {
       "type": "enum",
       "label": "Goggles OSD typeface",
@@ -94,6 +105,7 @@
   },
   "capabilities": [
     "changes the typeface of the flight controller's OSD overlay",
+    "changes the colour of the flight controller's OSD overlay",
     "changes the typeface of the goggles' own OSD text"
   ]
 }
