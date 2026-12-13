@@ -655,9 +655,17 @@ static void render(uint32_t *px, float pitch, float roll, int span, int width, i
         }
     }
 
-    /* the horizon itself, broken around the waterline symbol like the rungs */
-    rung(&c, &f, -len, -gap, 0.f, 2.8f);
-    rung(&c, &f, gap, len, 0.f, 2.8f);
+    /* the horizon itself: detached from the flight-path symbol (the rungs' inner gap), 10% longer
+     * than the rungs, and with a downward tick at each outer end */
+    const float hlen = len * 1.10f;
+    rung(&c, &f, -hlen, -rung_gap, 0.f, 2.8f);
+    rung(&c, &f, rung_gap, hlen, 0.f, 2.8f);
+    for (int side = -1; side <= 1; side += 2) {
+        float ax, ay, bx, by;
+        project(&f, (float)side * hlen, 0.f, &ax, &ay);
+        project(&f, (float)side * hlen, tick, &bx, &by);
+        stroke(&c, ax, ay, bx, by, th);
+    }
 
     /* the fixed flight-path symbol: a line with a W-shaped wiggle in it, as on the HUD */
     float cx = half_w, cy = half_h;
