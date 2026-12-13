@@ -38,6 +38,9 @@
 #include "tg_status.h"
 #include "tg_pitch_ladder_contract.h"
 
+/* the OSD Fonts pack format and its LZW stream (header-only, no EW or tg.h) */
+#include "../osd_fonts/dpf.h"
+
 TG_MOD("pitch_ladder");
 
 #define CARD_W TG_PITCH_LADDER_OVERLAY_W
@@ -282,8 +285,298 @@ static void glyph(canvas *c, const frame *f, char ch, float x, float y, float gw
     }
 }
 
+/* ---- the labels' typeface --------------------------------------------------- */
+
+static uint64_t now_us(void);            /* defined with the overlay card, below */
+
+/* The labels use the face the OSD Fonts mod serves for the flight controller's overlay, so changing
+ * "Overlay typeface" changes DJI's OSD text and the ladder together. That face is a .dpf atlas of
+ * 36x54 cells; its ASCII layer is decoded once into 8-bit coverage, and rendering only reads it, so
+ * the worker makes no Embedded Wizard calls. With `font=dji` (DJI's own art, served by nobody) the
+ * labels fall back to the goggles' own OSD font through EW, as before; with neither, to the
+ * seven-segment digits. The worker re-checks the setting twice a second, so a change is live. */
+typedef struct {
+    int w, h, ox, oy, adv;
+    unsigned char alt;                  /* the atlas glyph is unusable (e.g. a font's tiny '%') */
+    unsigned char *cov;
+} fglyph;
+typedef struct {
+    fglyph g[128];
+    int dig_h;                          /* the '0' ink height, for scaling the labels */
+} fface;
+typedef struct {                        /* the EW font's glyph destination */
+    void *pixel1;
+    int pitch1x, pitch1y;
+    void *pixel2;
+    int pitch2x, pitch2y;
+    const unsigned *clut;
+} fsurf;
+
+static fface *g_face;                   /* the published set, NULL -> seven-segment */
+static char g_want_key[96];             /* the choice the worker last asked the UI to load */
+
+static const fglyph *fglyph_get(const fface *f, char ch) {
+    unsigned u = (unsigned char)ch;
+    if (u >= 'a' && u <= 'z' && !f->g[u].cov) u -= 32;   /* the OSD atlases are uppercase only */
+    return f->g[u].cov ? &f->g[u] : NULL;
+}
+
+/* The goggles' own OSD face (DuFontOSDFontSize32), through EW; UI thread only. */
+static int face_load_ew(fface *f) {
+    void *res = dlsym(RTLD_DEFAULT, "DuFontOSDFontSize32");
+    unsigned long (*fo)(const void *) = (unsigned long (*)(const void *))dlsym(RTLD_DEFAULT, "EwFntOpen");
+    int (*fm)(void *, unsigned short, int *, int *, int *, int *, int *) =
+        (int (*)(void *, unsigned short, int *, int *, int *, int *, int *))dlsym(RTLD_DEFAULT, "EwFntGetGlyphMetrics");
+    int (*fl)(void *, unsigned short, void *) = (int (*)(void *, unsigned short, void *))dlsym(RTLD_DEFAULT, "EwFntLoadGlyph");
+    if (!res || !fo || !fm || !fl) return 0;
+    /* DuFontOSDFontSize32 is the XVariant; the engine wants the font resource behind its entry */
+    const void *entries = *(const void *const *)res;
+    const void *block = entries ? *(const void *const *)((const char *)entries + 8) : NULL;
+    if (!block || *(const unsigned *)block != 0x666e7464u) return 0;
+    void *h = (void *)fo(block);
+    if (!h) return 0;
+    int have = 0;
+    for (int c = 32; c < 127; c++) {
+        int ox = 0, oy = 0, w = 0, hh = 0, adv = 0;
+        if (!fm(h, (unsigned short)c, &ox, &oy, &w, &hh, &adv)) continue;
+        if (w <= 0 || hh <= 0) continue;
+        unsigned char *cov = calloc((size_t)w * (size_t)hh, 1);
+        if (!cov) continue;
+        fsurf m = { 0 };
+        m.pixel1 = cov;
+        m.pitch1x = 1;
+        m.pitch1y = w;
+        if (!fl(h, (unsigned short)c, &m)) { free(cov); continue; }
+        f->g[c].w = w;
+        f->g[c].h = hh;
+        f->g[c].ox = ox;
+        f->g[c].oy = oy;
+        f->g[c].adv = adv;
+        f->g[c].cov = cov;
+        have++;
+        if (c == '0') f->dig_h = hh;
+    }
+    if (f->dig_h <= 0) f->dig_h = 22;
+    return have;
+}
+
+/* The pack the OSD Fonts mod serves for `font`. `auto` is Betaflight's art on the canvas this
+ * ladder reads (the HD one); the explicit choices are the same file on either canvas. */
+static int face_path(const char *font, char *out, int len) {
+    if (!H) return -1;
+    const char *pick = !strcmp(font, "auto") ? "betaflight" : font;
+    if (!strcmp(pick, "uploaded")) {
+        char data[400];
+        if (H->path(TG_PATH_KIND_DATA, "osd_fonts", data, sizeof data) < 0) return -1;
+        snprintf(out, len, "%s/osd_fonts.dpf", data);
+    } else {
+        char files[400];
+        if (H->path(TG_PATH_KIND_FILES, "osd_fonts", files, sizeof files) < 0) return -1;
+        snprintf(out, len, "%s/assets/text-%s.dpf", files, pick);
+    }
+    return 0;
+}
+
+/* Box-filter a packed glyph down by `s`, so the renderer samples it 1:1. Point-sampling a larger,
+ * one-bit atlas (INAV's) per frame left a periodic double/single coverage pattern - a checkerboard. */
+static void glyph_minify(fglyph *g, float s) {
+    if (!g->cov || s <= 1.f) return;
+    int dw = (int)lroundf((float)g->w / s), dh = (int)lroundf((float)g->h / s);
+    if (dw < 1) dw = 1;
+    if (dh < 1) dh = 1;
+    unsigned char *dst = malloc((size_t)dw * (size_t)dh);
+    if (!dst) return;
+    for (int dy = 0; dy < dh; dy++) {
+        float y0 = (float)dy * s, y1 = y0 + s;
+        int ya = (int)y0, yb = (int)ceilf(y1);
+        if (yb > g->h) yb = g->h;
+        for (int dx = 0; dx < dw; dx++) {
+            float x0 = (float)dx * s, x1 = x0 + s;
+            int xa = (int)x0, xb = (int)ceilf(x1);
+            if (xb > g->w) xb = g->w;
+            float sum = 0.f, area = 0.f;
+            for (int y = ya; y < yb; y++) {
+                float wy = (y1 < (float)(y + 1) ? y1 : (float)(y + 1)) - (y0 > (float)y ? y0 : (float)y);
+                if (wy <= 0.f) continue;
+                for (int x = xa; x < xb; x++) {
+                    float wx = (x1 < (float)(x + 1) ? x1 : (float)(x + 1)) - (x0 > (float)x ? x0 : (float)x);
+                    if (wx <= 0.f) continue;
+                    sum += (float)g->cov[(size_t)y * (size_t)g->w + (size_t)x] * wx * wy;
+                    area += wx * wy;
+                }
+            }
+            dst[(size_t)dy * (size_t)dw + (size_t)dx] =
+                area > 0.f ? (unsigned char)(sum / area + 0.5f) : 0;
+        }
+    }
+    free(g->cov);
+    g->cov = dst;
+    g->w = dw;
+    g->h = dh;
+    g->oy = -dh;
+    g->adv = (int)lroundf((float)g->adv / s);
+    if (g->adv < 1) g->adv = 1;
+}
+
+/* Decode the ASCII cells of a text pack into coverage bitmaps. */
+static int face_load_pack(const char *path, fface *f) {
+    dpack *p = pack_load(path, NULL);
+    if (!p) return 0;
+    dsheet *s = pack_sheet(p, "MxDisplayPortBFHDFont");
+    if (!s) s = pack_sheet(p, "MxDisplayPortINAVHDFont");
+    if (!s) return 0;
+    const int cw = s->cell_w, ch = s->cell_h;
+    size_t bytes = (size_t)s->frame_w * (size_t)s->frame_h * 4;
+    unsigned char *px = malloc(bytes);
+    if (!px) return 0;
+    if (ew_unpack(p->file + s->off, s->end - s->off, px, bytes) != 0) { free(px); return 0; }
+    int have = 0, dig = 0;
+    const int sparse = s->rows == 4;    /* a text layer: 4 rows of ASCII cells */
+    for (int code = 0x20; code <= 0x5f; code++) {
+        int tx = sparse ? code - 0x20 : code;
+        int x0 = (tx % 16) * cw, y0 = (tx / 16) * ch;
+        int xa = cw, xb = -1, ya = ch, yb = -1;
+        for (int y = 0; y < ch; y++)
+            for (int x = 0; x < cw; x++)
+                if (px[((size_t)(y0 + y) * s->frame_w + (x0 + x)) * 4 + 3] > 8) {
+                    if (x < xa) xa = x;
+                    if (x > xb) xb = x;
+                    if (y < ya) ya = y;
+                    if (y > yb) yb = y;
+                }
+        if (xb < xa) continue;                      /* a blank cell (the space) */
+        int w = xb - xa + 1, hh = yb - ya + 1;
+        unsigned char *cov = malloc((size_t)w * (size_t)hh);
+        if (!cov) continue;
+        for (int y = 0; y < hh; y++)
+            for (int x = 0; x < w; x++)
+                cov[(size_t)y * w + x] =
+                    px[((size_t)(y0 + ya + y) * s->frame_w + (x0 + xa + x)) * 4 + 3];
+        f->g[code].w = w;
+        f->g[code].h = hh;
+        f->g[code].ox = 0;                          /* proportional: the ink starts at the pen */
+        f->g[code].oy = -hh;
+        f->g[code].adv = w + (cw >= 36 ? 3 : 2);
+        f->g[code].cov = cov;
+        have++;
+        if (code == '0') dig = hh;
+    }
+    free(px);
+    f->dig_h = dig > 6 ? dig : ch * 2 / 3;
+    /* the labels are all drawn at 22 px: bring the face to that size once (see glyph_minify) */
+    float shrink = (float)f->dig_h / 22.f;
+    if (shrink > 1.001f) {
+        for (int code = 0x20; code <= 0x5f; code++) glyph_minify(&f->g[code], shrink);
+        f->dig_h = 22;
+    }
+    /* A source face can have a broken glyph - tgl's '%' is 3 px wide - so draw that one from the
+     * ladder's own vector shapes at the same height instead of showing a speck. */
+    if (f->g['%'].cov && f->g['%'].h * 2 < f->dig_h) {
+        f->g['%'].alt = 1;
+        f->g['%'].adv = f->dig_h * 3 / 5 + 2;
+    }
+    return have;
+}
+
+/* UI thread: build a new set (the old one stays; a frame may still be reading it). */
+static void font_load(void *arg) {
+    (void)arg;
+    char font[32] = "dji", path[520];
+    if (H && H->cfg_get("osd_fonts", "font", font, sizeof font) < 0) snprintf(font, sizeof font, "dji");
+
+    fface *f = calloc(1, sizeof *f);
+    if (!f) return;
+    int have = 0;
+    if (strcmp(font, "dji") != 0 && face_path(font, path, sizeof path) == 0)
+        have = face_load_pack(path, f);
+    if (have > 0) {
+        if (H) TG_LOG(H, TG_INFO, "labels: %d glyphs for font=%s from %s", have, font, path);
+    } else {
+        memset(f, 0, sizeof *f);
+        have = face_load_ew(f);
+        if (H && have > 0) TG_LOG(H, TG_INFO, "labels: %d glyphs from DJI's own OSD font", have);
+    }
+    if (have > 0) {
+        __atomic_store_n(&g_face, f, __ATOMIC_RELEASE);
+    } else {
+        free(f);
+        __atomic_store_n(&g_face, NULL, __ATOMIC_RELEASE);
+        if (H) TG_LOG(H, TG_WARN, "labels: no OSD font; seven-segment digits");
+    }
+}
+
+/* The settings that decide the face, so the worker can notice a change (and a replaced upload). */
+static void face_current_key(char *out, int len) {
+    char font[32] = "dji", path[520];
+    if (H && H->cfg_get("osd_fonts", "font", font, sizeof font) < 0) snprintf(font, sizeof font, "dji");
+    snprintf(out, len, "%s", font);
+    if (strcmp(font, "dji") != 0 && face_path(font, path, sizeof path) == 0) {
+        struct stat st;
+        if (stat(path, &st) == 0) snprintf(out, len, "%s|%lld|%lld", font, (long long)st.st_mtime, (long long)st.st_size);
+    }
+}
+
+/* Worker: twice a second, ask the UI to reload when the OSD Fonts choice changed. */
+static void face_poll(void) {
+    static uint64_t next;
+    uint64_t t = now_us();
+    if (t < next) return;
+    next = t + 500000u;
+    char key[96];
+    face_current_key(key, sizeof key);
+    if (!strcmp(key, g_want_key)) return;
+    snprintf(g_want_key, sizeof g_want_key, "%s", key);
+    if (!D || D->ui_post(font_load, NULL) < 0) g_want_key[0] = 0;   /* retry next time */
+}
+
+/* Text centred at (lx, ly) in ladder coordinates, from the font bitmaps. */
+static void text_draw(canvas *c, const frame *f, const char *text, float lx, float ly, float gh) {
+    const fface *face = __atomic_load_n(&g_face, __ATOMIC_ACQUIRE);
+    if (!face) return;
+    const float scale = gh / (float)(face->dig_h > 0 ? face->dig_h : 22);
+    float w = 0.f, top = 0.f, bottom = 0.f;
+    int first = 1;
+    for (const char *p = text; *p; p++) {
+        const fglyph *g = fglyph_get(face, *p);
+        if (!g) { w += 10.f * scale; continue; }
+        w += (float)g->adv * scale;
+        float t = (float)g->oy * scale, b = (float)(g->oy + g->h) * scale;
+        if (first) { top = t; bottom = b; first = 0; }
+        else { if (t < top) top = t; if (b > bottom) bottom = b; }
+    }
+    float baseline = ly - (top + bottom) * 0.5f;
+    float pen = lx - w * 0.5f;
+    for (const char *p = text; *p; p++) {
+        const fglyph *g = fglyph_get(face, *p);
+        if (!g) { pen += 10.f * scale; continue; }
+        if (g->alt) {
+            glyph(c, f, *p, pen, baseline - gh, gh * 0.6f, gh);
+        } else {
+            for (int j = 0; j < g->h; j++) {
+                for (int i = 0; i < g->w; i++) {
+                    unsigned a = g->cov[(size_t)j * (size_t)g->w + (size_t)i];
+                    if (!a) continue;
+                    float cov = (float)a / 255.f;
+                    float px = pen + (float)(g->ox + i) * scale;
+                    float py = baseline + (float)(g->oy + j) * scale;
+                    float x, y;
+                    project(f, px + 1.4f, py + 1.4f, &x, &y);
+                    plot(c, (int)floorf(x), (int)floorf(y), &SHADOW, cov * 0.9f);
+                    project(f, px, py, &x, &y);
+                    plot(c, (int)floorf(x), (int)floorf(y), &HUD, cov);
+                }
+            }
+        }
+        pen += (float)g->adv * scale;
+    }
+}
+
 /* One label, centred at (lx, ly) in ladder coordinates. */
 static void label(canvas *c, const frame *f, const char *text, float lx, float ly, float gw, float gh) {
+    if (__atomic_load_n(&g_face, __ATOMIC_ACQUIRE)) {
+        text_draw(c, f, text, lx, ly, gh);
+        return;
+    }
     int n = (int)strlen(text);
     float adv = gw * 1.30f;
     float w = (float)n * gw + (float)(n - 1) * (adv - gw);
@@ -308,9 +601,13 @@ static void gauge(canvas *c, float x, float y0, float y1, int pct) {
         stroke(c, x + w * 0.5f, y, x + w * 0.5f + 5.f, y, 2.f);
     }
     if (pct > 0) {
+        /* whole pixels, once each: overlapping anti-aliased rows would make the bar's alpha
+         * depend on where its top edge falls, i.e. on the value itself */
         float top = y1 - (y1 - y0) * (float)pct / 100.f;
-        for (float y = top; y < y1 - 1.f; y += 1.f)
-            segment(c, x - w * 0.5f + 1.8f, y, x + w * 0.5f - 1.8f, y, 1.f, &HUD);
+        int xa = (int)ceilf(x - w * 0.5f + 1.8f), xb = (int)floorf(x + w * 0.5f - 1.8f);
+        int ya = (int)ceilf(top), yb = (int)floorf(y1) - 1;
+        for (int y = ya; y <= yb; y++)
+            for (int xx = xa; xx <= xb; xx++) plot(c, xx, y, &HUD, 1.f);
     }
     char text[8];
     snprintf(text, sizeof text, "%d%%", pct);
@@ -368,8 +665,7 @@ static void render(uint32_t *px, float pitch, float roll, int span, int width, i
             snprintf(text, sizeof text, "%d", p);
             float tw = (float)strlen(text) * gw + (float)((int)strlen(text) - 1) * (gw * 0.30f);
             float at = len + 10.f + tw * 0.5f;
-            /* on the far side from the horizon, as on a HUD */
-            float ty = p > 0 ? ly - gh * 0.5f - 6.f : ly + gh * 0.5f + 6.f;
+            float ty = ly;                     /* centred on the rung itself */
             label(&c, &f, text, at, ty, gw, gh);
             label(&c, &f, text, -at, ty, gw, gh);
         }
@@ -482,6 +778,7 @@ static struct {
     uint64_t t_us;
 } g_att;
 static int g_batt_pct;                 /* pack voltage -> 2.5..4.2 V -> 0..100 % */
+static int g_thr_pct = -1;             /* the FC's throttle readout, -1 until it is seen */
 static void *g_rc;                     /* DeviceRCgChannelValue (the sticks) */
 #define BATT_EMPTY 2.5f
 #define BATT_FULL 4.2f
@@ -548,6 +845,23 @@ static void osd_parse(void) {
                     g_batt_pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
                 }
             }
+        }
+    }
+    /* the throttle: its icon glyph followed by a right-aligned number */
+    for (int row = 0; row < OSD_ROWS; row++) {
+        for (int col = 0; col + 1 < OSD_COLS; col++) {
+            if (g_osd[row][col] != 0x04) continue;
+            char t[8];
+            int n = 0;
+            for (int i = 1; i < 6 && col + i < OSD_COLS && n < (int)sizeof t - 1; i++) {
+                uint8_t ch = g_osd[row][col + i];
+                if (ch != ' ' && (ch < '0' || ch > '9')) break;
+                t[n++] = (char)ch;
+            }
+            t[n] = 0;
+            char *end = t;
+            long v = strtol(t, &end, 10);
+            if (end != t && v >= 0 && v <= 100) g_thr_pct = (int)v;
         }
     }
     if (have_pitch && have_roll) {
@@ -631,6 +945,7 @@ static void *worker(void *arg) {
 
     status_set(LADDER_WAITING);
     while (!__atomic_load_n(&g_stop, __ATOMIC_RELAXED)) {
+        face_poll();                    /* follow the OSD Fonts typeface choice */
         int src = __atomic_load_n(&g_source, __ATOMIC_RELAXED);
         uint64_t now = now_us();
 
@@ -673,7 +988,9 @@ static void *worker(void *arg) {
                     last_debug = now;
                     TG_LOG(H, TG_DEBUG, "aircraft attitude: pitch %+.1f roll %+.1f (OSD %+.1f/%+.1f, %u messages, batt %d%% thr %d%%)",
                            (double)pitch, (double)roll, (double)p, (double)r, osd_n,
-                           __atomic_load_n(&g_batt_pct, __ATOMIC_RELAXED), rc_throttle());
+                           __atomic_load_n(&g_batt_pct, __ATOMIC_RELAXED),
+                           __atomic_load_n(&g_thr_pct, __ATOMIC_RELAXED) >= 0
+                               ? __atomic_load_n(&g_thr_pct, __ATOMIC_RELAXED) : rc_throttle());
                 }
             } else {
                 have = 0;
@@ -772,7 +1089,8 @@ static void *worker(void *arg) {
                        __atomic_load_n(&g_width, __ATOMIC_RELAXED), __atomic_load_n(&g_opacity, __ATOMIC_RELAXED),
                        __atomic_load_n(&g_labels, __ATOMIC_RELAXED),
                        __atomic_load_n(&g_gauges, __ATOMIC_RELAXED), __atomic_load_n(&g_batt_pct, __ATOMIC_RELAXED),
-                       rc_throttle());
+                       __atomic_load_n(&g_thr_pct, __ATOMIC_RELAXED) >= 0
+                           ? __atomic_load_n(&g_thr_pct, __ATOMIC_RELAXED) : rc_throttle());
                 __atomic_store_n(&j->busy, 1, __ATOMIC_RELEASE);
                 if (D->ui_post(apply_frame, j) < 0) {
                     __atomic_store_n(&j->busy, 0, __ATOMIC_RELEASE);
@@ -901,6 +1219,10 @@ __attribute__((visibility("default"))) int tg_mod_init(const tg_host *host) {
         snprintf(g_status_path, sizeof g_status_path, "%s/" TG_HOME_STATUS, run);
     read_config();
     D = H->service_get(TG_SERVICE_DISPLAY, TG_DISPLAY_VERSION);
+    if (D) {
+        face_current_key(g_want_key, sizeof g_want_key);
+        D->ui_post(font_load, NULL);
+    }
     if (!D) {
         TG_LOG(H, TG_WARN, "no display service version %d (core.display 1.2.0); nothing can be drawn", TG_DISPLAY_VERSION);
         status_set(LADDER_NO_DISPLAY);
