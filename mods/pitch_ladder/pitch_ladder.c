@@ -121,7 +121,7 @@ typedef struct {
 } ink;
 
 static const ink SHADOW = { 0, 0, 0, 0.42f };
-static const ink HUD = { 0.22f, 1.f, 0.48f, 0.90f };   /* the green of a HUD ladder */
+static ink HUD = { 0.22f, 1.f, 0.48f, 0.90f };   /* the OSD Fonts colour: green, or DJI's white */
 static float g_alpha = 1.f;                            /* the Opacity setting, 0..1 */
 
 /* premultiplied BGRA, source-over */
@@ -476,12 +476,21 @@ static void face_current_key(char *out, int len) {
     }
 }
 
-/* Worker: twice a second, ask the UI to reload when the OSD Fonts choice changed. */
+/* Worker: twice a second, ask the UI to reload when the OSD Fonts choice changed, and take the
+ * colour the OSD is drawn in (DJI's white or the ladder's green) for the ladder's own ink. */
 static void face_poll(void) {
     static uint64_t next;
     uint64_t t = now_us();
     if (t < next) return;
     next = t + 500000u;
+    char color[16] = "green";
+    if (H && H->cfg_get("osd_fonts", "color", color, sizeof color) < 0)
+        snprintf(color, sizeof color, "green");
+    int green = !strcmp(color, "green");
+    HUD.r = green ? 0.22f : 1.f;
+    HUD.g = 1.f;
+    HUD.b = green ? 0.48f : 1.f;
+
     char key[96];
     face_current_key(key, sizeof key);
     if (!strcmp(key, g_want_key)) return;
