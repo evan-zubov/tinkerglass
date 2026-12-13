@@ -311,10 +311,17 @@ class Ttf:
     def glyph(self, code: int, cap: float):
         if code in TEXT and 0x21 <= code <= 0x7E:
             if not self._missing(code):
-                mask = self._mask(chr(code))
-                if mask is not None:
+                d = ImageDraw.Draw(Image.new("L", (1, 1)))
+                b = d.textbbox((0, 0), chr(code), font=self.font, anchor="ls")
+                if b[2] > b[0] and b[3] > b[1]:
+                    asc, desc = -b[1], max(0, b[3])     # ink above and below the baseline
+                    mask = Image.new("L", (b[2] - b[0], max(1, asc + desc)), 0)
+                    ImageDraw.Draw(mask).text((-b[0], asc), chr(code), font=self.font, fill=255,
+                                              anchor="ls")
                     white = Image.new("L", mask.size, 255)
-                    return Image.merge("RGBA", (white, white, white, mask))
+                    img = Image.merge("RGBA", (white, white, white, mask))
+                    img.info["baseline"] = asc          # its row, for place()
+                    return img
         return self.fallback.glyph(code)
 
     def _mask(self, ch: str):
@@ -351,12 +358,11 @@ def place(sheet, img, code, cw, ch, src, target_cap):
     r, c = divmod(code, 16)
     x0, y0 = c * cw, r * ch
     if src.cell is None:                      # rasterised text: already at the sheet's size
-        box = img.getchannel("A").point(lambda v: 255 if v > 25 else 0).getbbox()
-        if not box:
+        if img.getchannel("A").getbbox() is None:
             return
-        img = img.crop(box)
+        baseline = img.info.get("baseline", img.height)
         x = x0 + (cw - img.width) // 2
-        y = y0 + BASELINE[ch] - img.height
+        y = y0 + BASELINE[ch] - baseline
         sheet.alpha_composite(img, (max(x0, x), max(y0, y)))
         return
     aw, ah, base = src.cell
