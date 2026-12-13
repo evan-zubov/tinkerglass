@@ -12,6 +12,7 @@ stored as 8-bit coverage). The mod's own code is AGPL-3.0-or-later; the art keep
 | `goggles-inav.ofa` | INAV's digital OSD set, `resources/osd/digital/default/24x36` in [inav-configurator][inav] | GPL-3.0, `LICENSE-GPL3.txt` |
 | `text-{betaflight,clarity,default,bold,digital,large,vision}.dpf`, `icons-betaflight.dpf` | `resources/osd/1/*.mcm` in [betaflight-configurator][bf] | GPL-3.0, `LICENSE-GPL3.txt` |
 | `text-atkinson.dpf`, `goggles-atkinson.ofa` | Atkinson Hyperlegible 1.006, Copyright 2020 Braille Institute of America, Inc. | SIL OFL 1.1, `OFL.txt` |
+| `text-tgl.dpf`, `goggles-tgl.ofa` | `tgl.31034-1-normal.ttf` (added by the goggles' owner; licence as its author set) | - |
 
 Neither configurator names an author for its individual fonts; the licence is the repository's.
 

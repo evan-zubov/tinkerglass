@@ -18,7 +18,7 @@
 
 #define MAX_MODS 32
 #define MAX_FIELDS TG_LIMIT_SETTINGS_FIELDS   /* the manifest check keeps a mod within it */
-#define MAX_OPTS 12
+#define MAX_OPTS 16   /* contract/mod.schema.json's options maxItems */
 #define MAX_WHEN 4   /* contract/mod.schema.json, config `when` */
 #define TXT 64
 #define LOG_LINES 64

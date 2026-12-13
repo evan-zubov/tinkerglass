@@ -28,6 +28,7 @@ atlas. That is why the two choices do not multiply into files.
 | `inav` | INAV's digital OSD set, 36×54 native (1:1 on HD, 1.222× on Auto) | GPL-3.0 |
 | `betaflight`, `clarity`, `default`, `bold`, `digital`, `large`, `vision` | Betaflight's MAX7456 fonts, 12×18 at an integer 3× | GPL-3.0 |
 | `atkinson` | Atkinson Hyperlegible, rasterised at DJI's cap | SIL OFL 1.1 |
+| `tgl` | `tgl.31034-1-normal.ttf`, rasterised at DJI's cap | as the font's author set |
 | `uploaded` | your own font, converted in the app | user's |
 | `dji` | DJI's own typeface, read from the running UI (nothing of it is stored) | — |
 

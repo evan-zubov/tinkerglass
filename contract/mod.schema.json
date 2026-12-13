@@ -252,7 +252,7 @@
         "options": {
           "type": "array",
           "minItems": 2,
-          "maxItems": 12,
+          "maxItems": 16,
           "items": {
             "allOf": [
               { "$ref": "#/$defs/configText" },

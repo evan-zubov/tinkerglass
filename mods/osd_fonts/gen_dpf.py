@@ -310,15 +310,31 @@ class Ttf:
 
     def glyph(self, code: int, cap: float):
         if code in TEXT and 0x21 <= code <= 0x7E:
-            d = ImageDraw.Draw(Image.new("L", (1, 1)))
-            b = d.textbbox((0, 0), chr(code), font=self.font, anchor="ls")
-            if b[2] > b[0] and b[3] > b[1]:
-                mask = Image.new("L", (b[2] - b[0], b[3] - b[1]), 0)
-                ImageDraw.Draw(mask).text((-b[0], -b[1]), chr(code), font=self.font, fill=255,
-                                          anchor="ls")
-                white = Image.new("L", mask.size, 255)
-                return Image.merge("RGBA", (white, white, white, mask))
+            if not self._missing(code):
+                mask = self._mask(chr(code))
+                if mask is not None:
+                    white = Image.new("L", mask.size, 255)
+                    return Image.merge("RGBA", (white, white, white, mask))
         return self.fallback.glyph(code)
+
+    def _mask(self, ch: str):
+        d = ImageDraw.Draw(Image.new("L", (1, 1)))
+        b = d.textbbox((0, 0), ch, font=self.font, anchor="ls")
+        if b[2] <= b[0] or b[3] <= b[1]:
+            return None
+        mask = Image.new("L", (b[2] - b[0], b[3] - b[1]), 0)
+        ImageDraw.Draw(mask).text((-b[0], -b[1]), ch, font=self.font, fill=255, anchor="ls")
+        return mask
+
+    def _missing(self, code: int) -> bool:
+        """Pillow draws the font's .notdef for a character it does not have. Some fonts' .notdef is
+        a small mark, not empty, so compare the mask with one the font cannot contain - that keeps
+        a missing glyph from being stored as an invisible speck (tgl.31034 has no '%')."""
+        a = self._mask(chr(code))
+        if a is None:
+            return True
+        n = self._mask("\ue000")
+        return n is not None and a.size == n.size and a.tobytes() == n.tobytes()
 
 
 # ---- sheet composition ------------------------------------------------------
