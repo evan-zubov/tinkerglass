@@ -656,13 +656,15 @@ static void render(uint32_t *px, float pitch, float roll, int span, int width, i
     }
 
     /* the 0° line: it is the ladder's own horizon, so it scrolls with the pitch (the flight-path
-     * symbol stays at the centre), detached at the rungs' inner gap, 10% longer, with a downward
-     * tick at each outer end */
+     * symbol stays at the centre). Its middle gap is half the rungs' (closer in than they are),
+     * it reaches another 10% further out, and each outer end carries a downward tick */
     const float hly = pitch * k;
     if (fabsf(hly) <= half_h - 4.f) {
-        const float hlen = len * 1.10f;
-        rung(&c, &f, -hlen, -rung_gap, hly, 2.8f);
-        rung(&c, &f, rung_gap, hlen, hly, 2.8f);
+        float hlen = len * 1.10f * 1.10f;
+        if (hlen > half_w - 6.f) hlen = half_w - 6.f;
+        const float hgap = rung_gap * 0.5f;
+        rung(&c, &f, -hlen, -hgap, hly, 2.8f);
+        rung(&c, &f, hgap, hlen, hly, 2.8f);
         for (int side = -1; side <= 1; side += 2) {
             float ax, ay, bx, by;
             project(&f, (float)side * hlen, hly, &ax, &ay);
