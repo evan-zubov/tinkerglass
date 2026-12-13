@@ -344,7 +344,9 @@ Rules:
 - Log with `TG_LOG`; the log is shared, rate-limited and shown in the app.
 
 Services: `menu` (`tg_menu_api`: add/remove entries with a callback) and `display`
-(`tg_display_api`: frame count, GUI plane, whether the GUI is hidden). An app that shows its own
+(`tg_display_api`: frame count, GUI plane, whether the GUI is hidden, and overlay cards: a mod's
+BGRA picture over the UI's own layers, version 3, created, drawn and closed on the UI thread
+through `ui_post`). An app that shows its own
 picture on a video plane takes the GUI lease: create and `flock(LOCK_EX)` the file
 `$TG_RUN_ROOT/display/gui_hide` and keep it locked while showing (see the PC Display bridge).
 Its one line is `<pid> [alpha=N] [keys=C,C...]`, rewritten in place (same length) when it changes:

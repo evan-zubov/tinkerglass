@@ -2,8 +2,8 @@
   "schema": 2,
   "id": "core.display",
   "name": "Display",
-  "version": "1.1.0",
-  "summary": "Counts the UI's frames for the health check, lets apps hide the UI plane and keep the buttons while they show their own picture, takes screenshots, opens the console when the joystick is pushed left on the home screen, can turn off the double tap that opens Real View.",
+  "version": "1.2.0",
+  "summary": "Counts the UI's frames for the health check, lets apps hide the UI plane and keep the buttons while they show their own picture, takes screenshots, opens the console when the joystick is pushed left on the home screen, can turn off the double tap that opens Real View, and draws a mod's overlay over the UI's picture.",
   "license": "AGPL-3.0-or-later",
   "build": { "preload": { "src": ["display.c"], "cflags": ["-U_FORTIFY_SOURCE"] } },
   "config": {

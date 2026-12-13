@@ -5,6 +5,11 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
 ## Unreleased
 
+### SDK 1.2.0
+
+- [tg.h](device/sdk/tg.h): display service version 3, overlay cards: a mod's BGRA picture over the
+  UI's own layers (`overlay_open`, `overlay_draw`, `overlay_close`, called on the UI thread).
+
 ### SDK 1.1.0
 
 - [tg_request.h](device/sdk/tg_request.h): launch requests, one file each.
@@ -32,6 +37,12 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 - Requests from core.display's console key start the console as a tap does (`TG_LAUNCHED_BY=menu`).
 - The More menu entries stay available during liveview (they no longer copy Wireless Streaming's
   enable rule).
+
+### core.display 1.2.0
+
+- Overlay cards (display service version 3): a mod's picture over the UI's layers, e.g. an OSD that
+  stays on top of DJI's screen. The card is hidden while an app holds the display lease, the UI is
+  busy or a popup shows, so DJI's menus stay unobstructed.
 
 ### core.display 1.1.0
 

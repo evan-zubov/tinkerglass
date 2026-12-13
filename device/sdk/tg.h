@@ -106,7 +106,10 @@ typedef struct tg_menu_api {
 /* ---- core.display ---------------------------------------------------- */
 
 #define TG_SERVICE_DISPLAY "display"
-#define TG_DISPLAY_VERSION 2
+#define TG_DISPLAY_VERSION 3
+
+/* A mod's picture over the UI's own layers (version 3, see overlay_open). */
+typedef struct tg_overlay tg_overlay;
 
 typedef struct tg_display_api {
     unsigned long (*frames)(void);   /* frames the GUI pushed since start */
@@ -116,6 +119,21 @@ typedef struct tg_display_api {
      * DJI's widget objects may only be touched there), soon: between two batches of the UI's
      * signals. From any thread; fn must not block. 0 = queued, -1 = queue full. */
     int (*ui_post)(void (*fn)(void *arg), void *arg);
+    /* Version 3. An overlay card: a mod's BGRA picture (premultiplied, like the GUI plane) that
+     * the UI composites over its own layers, e.g. an OSD that must not take the screen from DJI.
+     * The card is hidden while an app holds the display lease, while the UI is busy and while a
+     * popup is shown; it comes back by itself. The calls touch Embedded Wizard objects, so they
+     * must run on the UI thread: open, draw and close them from a function posted with ui_post.
+     * The mod renders in its own thread and posts the newest frame; one call at a time.
+     *   open:  a w x h card at screen x,y (full-resolution pixels); NULL if it does not fit or
+     *          there is no room for another card. Nothing is drawn until the first draw.
+     *   draw:  copy w x h pixels from `pixels` (rows `pitch` bytes apart; 0 = w*4) and redraw.
+     *          `pixels` is not kept. 0 = copied, -1 = not drawn (no UI yet, or the UI symbols
+     *          are missing): the previous picture stays and the next draw may try again.
+     *   close: remove the card. Do it on the UI thread, after every draw that used it. */
+    tg_overlay *(*overlay_open)(int x, int y, int w, int h);
+    int (*overlay_draw)(tg_overlay *card, const void *pixels, int pitch);
+    void (*overlay_close)(tg_overlay *card);
 } tg_display_api;
 
 #ifdef __cplusplus

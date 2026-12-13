@@ -42,6 +42,10 @@
  *    The GUI stays visible around it; the buttons are kept from
  *    the UI as with the GUI-hide lease. The view goes when the lock does.
  *    A new popup slides in from the right edge (slide.h, limits.popup_slide_ms).
+ *  - Overlays (tg_display_api 3): a mod's own BGRA picture over the UI's layers,
+ *    like a second badge. The mod renders in its own thread and posts frames with
+ *    ui_post; the card is hidden while an app holds the lease, the UI is busy or
+ *    a popup shows.
  *  - Console key: LEFT on the home screen (the UI's focus on its OSD view, the
  *    gate DJI's own cursor keys use) is kept from the UI and starts the
  *    console (core.settings) through a launch request; with a popup, a lease that
@@ -374,6 +378,7 @@ static struct {
     void (*remove)(void *group, void *view);
     void (*invalidate)(void *group, XRect r);
     void (*set_enabled)(void *view, int on);
+    void (*set_visible)(void *view, unsigned char on);   /* optional: overlays stay over the UI without it */
 } E;
 static int g_ew_ok = -1;
 /* The mapped frame file of one popup. The worker creates it; popup_remove (UI thread, posted
@@ -416,6 +421,7 @@ static int ew_load(void) {
               S(remove, "CoreGroup__Remove") && S(invalidate, "CoreGroup__InvalidateArea") &&
               S(vmt_group, "__vmt_CoreGroup");
     E.set_enabled = (void (*)(void *, int))dlsym(RTLD_DEFAULT, "CoreGroup_OnSetEnabled");
+    E.set_visible = (void (*)(void *, unsigned char))dlsym(RTLD_DEFAULT, "CoreGroup__OnSetVisible");
 #undef S
     if (!g_ew_ok) TG_LOG(H, TG_WARN, "popup: UI symbols missing; popups unavailable");
     return g_ew_ok;
@@ -546,6 +552,157 @@ static int slide_step(void) {
     }
     if (x == hd->x) g_slide_t0 = -1;
     return 1;
+}
+
+/* ---- overlays: a mod's own picture over the UI's layers -------------------
+ * Siblings of the status badge: a group with an image view in the UI's root, at the mod's
+ * screen rectangle. The mod renders BGRA frames in its own thread and posts them with ui_post;
+ * open, draw and close run on the UI thread, one call at a time. The card is hidden (not
+ * removed) while an app holds the display lease, while the UI is busy and while a popup shows,
+ * so it never covers DJI's menus; the bitmap keeps the last frame meanwhile. The mod keeps
+ * drawing, so a card created before the UI's root exists is made by its next draw. */
+
+#define OVERLAYS_MAX 4
+
+struct tg_overlay {
+    int x, y, w, h;
+    void *parent;                  /* the root the group is in */
+    void *group, *view, *raw;      /* NULL until the UI has a root and the card is made */
+    int vis;                       /* visibility last set on the group */
+};
+
+static tg_overlay *g_ov[OVERLAYS_MAX];
+
+/* Like the badge: the UI's own screen is not the place for a mod's picture while the UI or an
+ * app shows something of its own. */
+static int overlay_blocked(void) {
+    return __atomic_load_n(&g_hidden_now, __ATOMIC_RELAXED) || __atomic_load_n(&g_ui_busy, __ATOMIC_RELAXED) ||
+           __atomic_load_n(&g_popup_now, __ATOMIC_RELAXED);
+}
+
+/* UI thread: take the card off the root. The objects are the UI's garbage afterwards. */
+static void overlay_drop(tg_overlay *o) {
+    if (o->group && o->parent) {
+        XRect r = { o->x, o->y, o->x + o->w, o->y + o->h };
+        E.remove(o->parent, o->group);
+        E.invalidate(o->parent, r);
+    }
+    o->parent = o->group = o->view = o->raw = NULL;
+    o->vis = 0;
+}
+
+/* Copy a whole frame into the bitmap (BGRA in memory on both sides). */
+static int overlay_copy(tg_overlay *o, const void *pixels, int pitch) {
+    XRect area = { 0, 0, o->w, o->h };
+    unsigned char *lk = E.lock_bmp(o->raw, 0, area, 0, 1);
+    if (!lk) return -1;
+    unsigned char *px = *(unsigned char **)lk;
+    int pitch_x = *(int *)(lk + 8), pitch_y = *(int *)(lk + 12);
+    size_t row = (size_t)o->w * 4;
+    if (pitch <= 0) pitch = (int)row;
+    int ok = px && pitch_x == 4 && pitch_y >= (int)row && pitch >= (int)row;
+    for (int y = 0; ok && y < o->h; y++)
+        memcpy(px + (size_t)y * (size_t)pitch_y, (const unsigned char *)pixels + (size_t)y * (size_t)pitch, row);
+    E.unlock_bmp(lk);
+    return ok ? 0 : -1;
+}
+
+/* UI thread: the bitmap, the ResourcesBitmap around it, the view and the group. */
+static int overlay_card(tg_overlay *o, void *root) {
+    XPoint sz = { o->w, o->h }, dl = { 0, 0 };
+    XRect area = { 0, 0, o->w, o->h }, r = { o->x, o->y, o->x + o->w, o->y + o->h };
+    void *raw = E.create_bmp(EW_FMT_RGBA, sz, dl, 1);
+    unsigned char *res = raw ? E.new_obj(E.vmt_res_bmp, 0) : NULL;
+    void *view = res ? E.new_obj(E.vmt_image, 0) : NULL;
+    void *group = view ? E.new_obj(E.vmt_group, 0) : NULL;
+    if (!raw || !res || !view || !group) return -1;
+    /* the same header core.menu and the popup build around a raw bitmap */
+    unsigned char *rb = raw;
+    *(void **)(res + 40) = raw;
+    *(int *)(res + 48) = *(int *)(rb + 12);
+    *(int *)(res + 52) = *(int *)(rb + 20);
+    memcpy(res + 56, rb + 4, 8);
+    res[65] = 1;
+    E.set_bounds(group, r);
+    E.set_bounds(view, area);
+    E.set_bitmap(view, res);
+    E.add(group, view, 0);
+    if (E.set_enabled) E.set_enabled(group, 0);   /* a picture, not a control: never takes keys */
+    E.add(root, group, 0);
+    o->raw = raw;
+    o->view = view;
+    o->group = group;
+    o->parent = root;
+    o->vis = 1;
+    return 0;
+}
+
+static void overlay_show(tg_overlay *o, int show) {
+    if (!o->group || !E.set_visible || o->vis == show) return;
+    XRect r = { o->x, o->y, o->x + o->w, o->y + o->h };
+    E.set_visible(o->group, (unsigned char)show);
+    o->vis = show;
+    if (show) {
+        void (*top)(void *, void *) = dlsym(RTLD_DEFAULT, "CoreGroup__RestackTop");
+        if (top) top(o->parent, o->group);
+    }
+    E.invalidate(o->parent, r);
+}
+
+/* UI thread, every round: follow the UI's busy/hidden state without waiting for a frame. */
+static void overlay_tick(void) {
+    void *root = __atomic_load_n(&g_root, __ATOMIC_RELAXED);
+    int show = !overlay_blocked();
+    for (int i = 0; i < OVERLAYS_MAX; i++) {
+        tg_overlay *o = g_ov[i];
+        if (!o || !o->group) continue;
+        if (o->parent != root) { overlay_drop(o); continue; }   /* the UI restarted */
+        overlay_show(o, show);
+    }
+}
+
+/* ---- the overlay service (UI thread, see tg.h) --------------------------- */
+
+static tg_overlay *api_overlay_open(int x, int y, int w, int h) {
+    if (w < 1 || h < 1 || x < 0 || y < 0 || x > TG_SCREEN_W - w || y > TG_SCREEN_H - h) return NULL;
+    int slot = 0;
+    while (slot < OVERLAYS_MAX && g_ov[slot]) slot++;
+    if (slot == OVERLAYS_MAX) return NULL;
+    tg_overlay *o = calloc(1, sizeof *o);
+    if (!o) return NULL;
+    o->x = x;
+    o->y = y;
+    o->w = w;
+    o->h = h;
+    g_ov[slot] = o;
+    return o;
+}
+
+static int api_overlay_draw(tg_overlay *o, const void *pixels, int pitch) {
+    if (!o || !pixels) return -1;
+    void *root = __atomic_load_n(&g_root, __ATOMIC_RELAXED);
+    if (o->group && o->parent != root) overlay_drop(o);   /* the UI restarted */
+    if (!root || ew_load() <= 0) return -1;               /* the UI has not started yet */
+    if (!o->group && overlay_card(o, root) < 0) {
+        TG_LOG(H, TG_WARN, "overlay: no %dx%d card", o->w, o->h);
+        return -1;
+    }
+    if (overlay_copy(o, pixels, pitch) < 0) {
+        overlay_drop(o);
+        return -1;
+    }
+    overlay_show(o, !overlay_blocked());
+    E.invalidate(o->group, (XRect){ 0, 0, o->w, o->h });
+    if (!o->vis) E.invalidate(o->parent, (XRect){ o->x, o->y, o->x + o->w, o->y + o->h });
+    return 0;
+}
+
+static void api_overlay_close(tg_overlay *o) {
+    if (!o) return;
+    for (int i = 0; i < OVERLAYS_MAX; i++)
+        if (g_ov[i] == o) g_ov[i] = NULL;
+    overlay_drop(o);
+    free(o);
 }
 
 /* worker: open the frame file of a new popup (NULL: none, or not a valid one yet) */
@@ -1185,10 +1342,12 @@ __attribute__((visibility("default"))) int EwProcessSignals(void) {
     }
     if (slide_step()) r = 1;
     ui_tick();
+    overlay_tick();
     return r;
 }
 
-static const tg_display_api g_api = { api_frames, api_gui_plane, api_gui_hidden, api_ui_post };
+static const tg_display_api g_api = { api_frames, api_gui_plane, api_gui_hidden, api_ui_post,
+                                      api_overlay_open, api_overlay_draw, api_overlay_close };
 
 __attribute__((visibility("default")))
 int tg_mod_init(const tg_host *host) {
