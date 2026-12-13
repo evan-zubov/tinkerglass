@@ -291,10 +291,11 @@ static uint64_t now_us(void);            /* defined with the overlay card, below
 
 /* The labels use the face the OSD Fonts mod serves for the flight controller's overlay, so changing
  * "Overlay typeface" changes DJI's OSD text and the ladder together. That face is a .dpf atlas of
- * 36x54 cells; its ASCII layer is decoded once into 8-bit coverage, and rendering only reads it, so
- * the worker makes no Embedded Wizard calls. With `font=dji` (DJI's own art, served by nobody) the
- * labels fall back to the goggles' own OSD font through EW, as before; with neither, to the
- * seven-segment digits. The worker re-checks the setting twice a second, so a change is live. */
+ * 36x54 cells; its ASCII layer is decoded once into 8-bit coverage at the cells' own size, so the
+ * labels are exactly as tall as the OSD's digits. Rendering only reads the bitmaps, so the worker
+ * makes no Embedded Wizard calls. With `font=dji` (DJI's own art, served by nobody) the labels fall
+ * back to the goggles' own OSD font through EW, as before; with neither, to the seven-segment
+ * digits. The worker re-checks the setting twice a second, so a change is live. */
 typedef struct {
     int w, h, ox, oy, adv;
     unsigned char alt;                  /* the atlas glyph is unusable (e.g. a font's tiny '%') */
@@ -377,47 +378,6 @@ static int face_path(const char *font, char *out, int len) {
     return 0;
 }
 
-/* Box-filter a packed glyph down by `s`, so the renderer samples it 1:1. Point-sampling a larger,
- * one-bit atlas (INAV's) per frame left a periodic double/single coverage pattern - a checkerboard. */
-static void glyph_minify(fglyph *g, float s) {
-    if (!g->cov || s <= 1.f) return;
-    int dw = (int)lroundf((float)g->w / s), dh = (int)lroundf((float)g->h / s);
-    if (dw < 1) dw = 1;
-    if (dh < 1) dh = 1;
-    unsigned char *dst = malloc((size_t)dw * (size_t)dh);
-    if (!dst) return;
-    for (int dy = 0; dy < dh; dy++) {
-        float y0 = (float)dy * s, y1 = y0 + s;
-        int ya = (int)y0, yb = (int)ceilf(y1);
-        if (yb > g->h) yb = g->h;
-        for (int dx = 0; dx < dw; dx++) {
-            float x0 = (float)dx * s, x1 = x0 + s;
-            int xa = (int)x0, xb = (int)ceilf(x1);
-            if (xb > g->w) xb = g->w;
-            float sum = 0.f, area = 0.f;
-            for (int y = ya; y < yb; y++) {
-                float wy = (y1 < (float)(y + 1) ? y1 : (float)(y + 1)) - (y0 > (float)y ? y0 : (float)y);
-                if (wy <= 0.f) continue;
-                for (int x = xa; x < xb; x++) {
-                    float wx = (x1 < (float)(x + 1) ? x1 : (float)(x + 1)) - (x0 > (float)x ? x0 : (float)x);
-                    if (wx <= 0.f) continue;
-                    sum += (float)g->cov[(size_t)y * (size_t)g->w + (size_t)x] * wx * wy;
-                    area += wx * wy;
-                }
-            }
-            dst[(size_t)dy * (size_t)dw + (size_t)dx] =
-                area > 0.f ? (unsigned char)(sum / area + 0.5f) : 0;
-        }
-    }
-    free(g->cov);
-    g->cov = dst;
-    g->w = dw;
-    g->h = dh;
-    g->oy = -dh;
-    g->adv = (int)lroundf((float)g->adv / s);
-    if (g->adv < 1) g->adv = 1;
-}
-
 /* Decode the ASCII cells of a text pack into coverage bitmaps. */
 static int face_load_pack(const char *path, fface *f) {
     dpack *p = pack_load(path, NULL);
@@ -426,6 +386,7 @@ static int face_load_pack(const char *path, fface *f) {
     if (!s) s = pack_sheet(p, "MxDisplayPortINAVHDFont");
     if (!s) return 0;
     const int cw = s->cell_w, ch = s->cell_h;
+    const int base = ch == 66 ? 51 : 42;    /* the cell baseline, as gen_dpf.py places text */
     size_t bytes = (size_t)s->frame_w * (size_t)s->frame_h * 4;
     unsigned char *px = malloc(bytes);
     if (!px) return 0;
@@ -455,7 +416,7 @@ static int face_load_pack(const char *path, fface *f) {
         f->g[code].w = w;
         f->g[code].h = hh;
         f->g[code].ox = 0;                          /* proportional: the ink starts at the pen */
-        f->g[code].oy = -hh;
+        f->g[code].oy = ya - base;                  /* keep its height in the cell, not the baseline */
         f->g[code].adv = w + (cw >= 36 ? 3 : 2);
         f->g[code].cov = cov;
         have++;
@@ -463,12 +424,11 @@ static int face_load_pack(const char *path, fface *f) {
     }
     free(px);
     f->dig_h = dig > 6 ? dig : ch * 2 / 3;
-    /* the labels are all drawn at 22 px: bring the face to that size once (see glyph_minify) */
-    float shrink = (float)f->dig_h / 22.f;
-    if (shrink > 1.001f) {
-        for (int code = 0x20; code <= 0x5f; code++) glyph_minify(&f->g[code], shrink);
-        f->dig_h = 22;
-    }
+    /* A hyphen sits on the baseline in some faces (tgl's), where it reads as an underscore:
+     * lift it to the digits' optical middle, where a HUD's minus belongs. */
+    const fglyph *zero = &f->g['0'];
+    fglyph *dash = &f->g['-'];
+    if (zero->cov && dash->cov) dash->oy = zero->oy + zero->h / 2 - dash->h / 2;
     /* A source face can have a broken glyph - tgl's '%' is 3 px wide - so draw that one from the
      * ladder's own vector shapes at the same height instead of showing a speck. */
     if (f->g['%'].cov && f->g['%'].h * 2 < f->dig_h) {
@@ -584,6 +544,28 @@ static void label(canvas *c, const frame *f, const char *text, float lx, float l
     for (; *text; text++, x += adv) glyph(c, f, *text, x, y, gw, gh);
 }
 
+/* The labels are drawn at the face's own digit height - the size the OSD they match has on screen. */
+static float label_height(void) {
+    const fface *f = __atomic_load_n(&g_face, __ATOMIC_ACQUIRE);
+    return f && f->dig_h > 0 ? (float)f->dig_h : 22.f;
+}
+
+/* The drawn width of a label, so its outer edge stays clear of the rung it belongs to. */
+static float label_width(const char *text, float gh) {
+    const fface *f = __atomic_load_n(&g_face, __ATOMIC_ACQUIRE);
+    if (!f) {
+        int n = (int)strlen(text);
+        return (float)n * 13.f + (float)(n - 1) * 13.f * 0.30f;
+    }
+    float scale = gh / (float)(f->dig_h > 0 ? f->dig_h : 22);
+    float w = 0.f;
+    for (const char *p = text; *p; p++) {
+        const fglyph *g = fglyph_get(f, *p);
+        w += g ? (float)g->adv * scale : 10.f * scale;
+    }
+    return w;
+}
+
 /* A vertical bar gauge, as on the reference HUD: an outline, quarter ticks and a fill from the
  * bottom, with the percentage just above it. */
 static void gauge(canvas *c, float x, float y0, float y1, int pct) {
@@ -611,7 +593,8 @@ static void gauge(canvas *c, float x, float y0, float y1, int pct) {
     }
     char text[8];
     snprintf(text, sizeof text, "%d%%", pct);
-    label(c, &id, text, x, y0 - 19.f, 13.f, 22.f);
+    const float lh = label_height();
+    label(c, &id, text, x, y0 - (lh * 0.5f + 8.f), 13.f, lh);
 }
 
 /* HUD style: thin green lines, rungs that reach towards the edges with a small tick at their
@@ -628,7 +611,8 @@ static void render(uint32_t *px, float pitch, float roll, int span, int width, i
     frame f = { (float)CARD_W * 0.5f, (float)CARD_H * 0.5f, sinf(rad), cosf(rad) };
     const float half_w = (float)CARD_W * 0.5f;
     const float half_h = (float)CARD_H * 0.5f;
-    const float gw = 13.f, gh = 22.f;          /* small HUD digits */
+    const float gw = 13.f;                     /* seven-segment fallback digits */
+    const float lh = label_height();           /* the OSD's own text size */
     const float gap = 62.f;                    /* the 0 line's hole around the W symbol */
     const float rung_gap = gap * 2.f;          /* the rungs leave twice that space */
     const float widest = half_w - 56.f;        /* room for the numbers outside */
@@ -643,7 +627,7 @@ static void render(uint32_t *px, float pitch, float roll, int span, int width, i
     for (int p = p0; p <= p1; p += 10) {
         if (p == 0) continue;
         float ly = (pitch - (float)p) * k;
-        if (fabsf(ly) > half_h - 8.f) continue;
+        if (fabsf(ly) > half_h - (lh * 0.5f + 4.f)) continue;
         if (p < 0) {
             rung_dashed(&c, &f, -rung_gap, -len, ly, th);
             rung_dashed(&c, &f, rung_gap, len, ly, th);
@@ -663,11 +647,11 @@ static void render(uint32_t *px, float pitch, float roll, int span, int width, i
         if (labels) {
             char text[8];
             snprintf(text, sizeof text, "%d", p);
-            float tw = (float)strlen(text) * gw + (float)((int)strlen(text) - 1) * (gw * 0.30f);
+            float tw = label_width(text, lh);
             float at = len + 10.f + tw * 0.5f;
             float ty = ly;                     /* centred on the rung itself */
-            label(&c, &f, text, at, ty, gw, gh);
-            label(&c, &f, text, -at, ty, gw, gh);
+            label(&c, &f, text, at, ty, gw, lh);
+            label(&c, &f, text, -at, ty, gw, lh);
         }
     }
 
