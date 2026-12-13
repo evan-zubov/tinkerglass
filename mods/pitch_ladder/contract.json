@@ -1,0 +1,11 @@
+{
+  "pitch_ladder": {
+    "$comment": "The overlay card (screen pixels), the frame interval, the smoothing time constant, when a sample is stale, and how often to retry the hub in head mode.",
+    "overlay_w": 960,
+    "overlay_h": 640,
+    "frame_ms": 40,
+    "smooth_ms": 150,
+    "stale_ms": 700,
+    "hub_retry_ms": 1000
+  }
+}

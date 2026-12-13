@@ -1,0 +1,113 @@
+{
+  "schema": 3,
+  "platforms": { "zv902": "1.0.1600" },
+  "sdk": "^1.2.0",
+  "id": "pitch_ladder",
+  "name": "Pitch Ladder",
+  "version": "1.9.0",
+  "summary": "An aircraft-referenced, HUD-style pitch ladder over DJI's picture: green 10В° rungs, dashed below the horizon, degree labels and roll.",
+  "description": "Draws a HUD-style pitch ladder in the goggles, in green: a line where the horizon is, 10В° pitch rungs above and below it (dashed below the horizon) with a claw at each inner end and degree labels outside, and the fixed flight-path symbol (a line with a W-shaped wiggle) in the middle. Vertical bars at the sides show the battery (left, from the pack voltage, 2.5-4.2 V) and the throttle stick (right) as percentages. It follows the aircraft, not your head. On an O4 Air Unit flown by a Betaflight/INAV controller the goggles receive no attitude from DJI at all, but the flight controller prints its exact pitch and roll into the OSD it sends (next to its horizon rulers): the mod reads those two numbers inside DJI's own process, so nothing is sent on the bus and the head IMU is not touched - DJI's head tracking keeps working. Turn on the pitch and roll readouts in the flight controller's OSD layout. 'Head' keeps the goggles' own IMU, for aircraft whose OSD has no such readout; that mode holds the head IMU stream, so DJI's head-tracking features may not get it. The picture is a real composited layer over DJI's screen, and it goes away while a menu, a panel or an app's own picture is shown.",
+  "license": "AGPL-3.0-or-later",
+  "maturity": "alpha",
+  "default": false,
+  "capabilities": [
+    "Draws a pitch ladder over the goggles' picture",
+    "Reads the aircraft's pitch and roll from the flight controller's OSD"
+  ],
+  "requires": { "core.display": "^1.2.0", "core.hub": "^1.0.0" },
+  "build": { "preload": { "src": ["pitch_ladder.c"], "libs": ["dl", "m"] } },
+  "config": {
+    "enabled": {
+      "type": "bool",
+      "label": "Pitch ladder",
+      "default": true,
+      "live": true,
+      "help": "The ladder over DJI's picture. Off: nothing is drawn."
+    },
+    "source": {
+      "type": "enum",
+      "label": "Attitude",
+      "default": "Aircraft",
+      "options": ["Aircraft", "Head"],
+      "live": true,
+      "when": { "enabled": [true] },
+      "help": "Aircraft: the pitch and roll the flight controller prints to its OSD (turn those readouts on in its OSD layout). Head: the goggles' own IMU, when the OSD has no such readout."
+    },
+    "span": {
+      "type": "int",
+      "label": "Visible pitch",
+      "default": 30,
+      "min": 10,
+      "max": 40,
+      "step": 5,
+      "unit": "В°",
+      "live": true,
+      "when": { "enabled": [true] },
+      "help": "Degrees of pitch from the screen's centre to its top and bottom edge. Smaller: a coarser, easier-to-read ladder; larger: more of the ladder in view."
+    },
+    "width": {
+      "type": "int",
+      "label": "Ladder width",
+      "default": 50,
+      "min": 10,
+      "max": 100,
+      "step": 5,
+      "unit": "%",
+      "live": true,
+      "when": { "enabled": [true] },
+      "help": "How far the rungs reach from the centre, in % of the widest they can be (100 keeps room for the numbers at the ends)."
+    },
+    "opacity": {
+      "type": "int",
+      "label": "Opacity",
+      "default": 70,
+      "min": 10,
+      "max": 100,
+      "step": 5,
+      "unit": "%",
+      "live": true,
+      "when": { "enabled": [true] },
+      "help": "How solid the ladder is over the picture. 100 = solid, lower lets the video show through the lines and labels."
+    },
+    "gauges": {
+      "type": "bool",
+      "label": "Battery and throttle bars",
+      "default": true,
+      "live": true,
+      "when": { "enabled": [true] },
+      "help": "Vertical bars at the sides: battery on the left (from the pack voltage, 2.5-4.2 V) and throttle on the right (the stick)."
+    },
+    "labels": {
+      "type": "bool",
+      "label": "Degree labels",
+      "default": true,
+      "live": true,
+      "when": { "enabled": [true] },
+      "help": "A number on every rung (10, 20, вЂ¦). Off: bare lines."
+    },
+    "flip_pitch": {
+      "type": "bool",
+      "label": "Invert pitch",
+      "default": false,
+      "live": true,
+      "when": { "enabled": [true] },
+      "help": "If the ladder moves the wrong way when the aircraft pitches, switch this."
+    },
+    "flip_roll": {
+      "type": "bool",
+      "label": "Invert roll",
+      "default": false,
+      "live": true,
+      "when": { "enabled": [true] },
+      "help": "If the ladder leans the wrong way when the aircraft banks, switch this."
+    }
+  },
+  "home": {
+    "glyph": "display",
+    "idle": "Off",
+    "hint": "An aircraft-referenced pitch ladder on the screen",
+    "order": 620
+  },
+  "page": { "status": true }
+}
+
