@@ -121,7 +121,7 @@ typedef struct {
 } ink;
 
 static const ink SHADOW = { 0, 0, 0, 0.42f };
-static ink HUD = { 0.22f, 1.f, 0.48f, 0.90f };   /* the OSD Fonts colour: green, or DJI's white */
+static ink HUD = { 0.22f, 1.f, 0.48f, 1.f };   /* the OSD Fonts colour: green, or DJI's white */
 static float g_alpha = 1.f;                            /* the Opacity setting, 0..1 */
 
 /* premultiplied BGRA, source-over */
@@ -693,7 +693,7 @@ static ink gauge_ink(int pct, int red_high) {
     float t = red_high ? ((float)pct - 50.f) / 50.f : (50.f - (float)pct) / 50.f;
     if (t <= 0.f) return in;
     if (t > 1.f) t = 1.f;
-    const ink red = { 1.f, 0.19f, 0.14f, 0.90f };
+    const ink red = { 1.f, 0.19f, 0.14f, 1.f };
     in.r += (red.r - in.r) * t;
     in.g += (red.g - in.g) * t;
     in.b += (red.b - in.b) * t;

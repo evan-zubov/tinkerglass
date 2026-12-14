@@ -116,7 +116,7 @@ typedef struct {
     float r, g, b, a;             /* 0..1 */
 } ink;
 
-static ink HUD = { 0.22f, 1.f, 0.48f, 0.90f };   /* OSD Fonts colour: green, or DJI's white */
+static ink HUD = { 0.22f, 1.f, 0.48f, 1.f };   /* OSD Fonts colour: green, or DJI's white */
 static float g_alpha = 1.f;                       /* Opacity setting, 0..1 */
 
 /* premultiplied BGRA, source-over */
