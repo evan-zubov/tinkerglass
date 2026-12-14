@@ -1,0 +1,9 @@
+{
+  "flight_path_vector": {
+    "$comment": "The marker card in screen pixels and the frame interval. The card is a narrow, full-height strip at the centre: the vector is caged laterally, so it only moves up and down. stale_ms is how long the last OSD speed/vario stays usable while the FC repaints the canvas.",
+    "overlay_w": 200,
+    "overlay_h": 1080,
+    "frame_ms": 40,
+    "stale_ms": 2000
+  }
+}

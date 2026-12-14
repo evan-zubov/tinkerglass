@@ -1264,13 +1264,11 @@ __attribute__((visibility("default"))) int tg_mod_init(const tg_host *host) {
         if (ga && obj && vmt) g_rc = ga(obj, vmt);
         if (!g_rc) TG_LOG(H, TG_WARN, "no RC channel object; the throttle gauge stays empty");
     }
+    /* g_real_dp is resolved lazily, on the first display-port message: by then every preloaded mod
+     * is in place, so the chain reaches the next interposer (the flight-path vector, if loaded
+     * after this one) and only then DJI's handler. Resolving here, in tg_mod_init, would cache
+     * DJI's function before a later mod is loaded and bypass its hook. */
     int source = __atomic_load_n(&g_source, __ATOMIC_RELAXED);
-    if (source != SRC_HEAD) {
-        if (!__atomic_load_n(&g_real_dp, __ATOMIC_RELAXED))
-            __atomic_store_n(&g_real_dp, (dp_fn)dlsym(RTLD_NEXT, DP_SYM), __ATOMIC_RELAXED);
-        if (!__atomic_load_n(&g_real_dp, __ATOMIC_RELAXED))
-            TG_LOG(H, TG_WARN, "DJI's display-port handler is not here (firmware change?); no aircraft attitude");
-    }
     pthread_mutex_lock(&g_mu);
     int rc = start_worker();
     pthread_mutex_unlock(&g_mu);

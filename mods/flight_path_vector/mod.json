@@ -1,0 +1,76 @@
+{
+  "schema": 3,
+  "platforms": { "zv902": "1.0.1600" },
+  "sdk": "^1.2.0",
+  "id": "flight_path_vector",
+  "name": "Flight Path Vector",
+  "version": "0.1.0",
+  "summary": "A flight-path vector over DJI's picture: a circle with wings and a tail, placed where the aircraft is really going from its GPS speed, vertical speed and pitch.",
+  "description": "Draws the classic flight-path vector (a circle with two wings and a tail) over the goggles' picture. It is a real composited layer, so it sits over the video and disappears while DJI's menus, panels or an app's own picture take the screen. The data comes from the flight controller's OSD, which the goggles already receive on an O4 Air Unit flown by Betaflight or INAV: the GPS ground speed, the vertical speed (vario) and the aircraft pitch. Enable those three readouts in the flight controller's OSD layout. The vector is caged laterally (it stays on the vertical centreline) because the OSD carries no ground course or sideslip; it moves up and down with the flight-path angle, the aircraft's pitch and the camera uptilt. Pick the camera in the settings: DJI O4 (117.6 deg diagonal, 110.4 x 78.0 deg horizontal x vertical) or O4 Pro (155 deg diagonal, 151.5 x 131.3 deg), both for the 16:9 live view. Set the camera's uptilt too, so the marker lines up with the picture. The camera's FOV mode should be the widest one the preset names.",
+  "license": "AGPL-3.0-or-later",
+  "maturity": "alpha",
+  "default": false,
+  "capabilities": [
+    "Draws the aircraft's flight-path vector over the goggles' picture",
+    "Reads GPS speed, vertical speed and pitch from the flight controller's OSD"
+  ],
+  "requires": { "core.display": "^1.2.0" },
+  "build": { "preload": { "src": ["flight_path_vector.c"], "libs": ["dl", "m"] } },
+  "config": {
+    "enabled": {
+      "type": "bool",
+      "label": "Flight path vector",
+      "default": true,
+      "live": true,
+      "help": "The vector over DJI's picture. Off: nothing is drawn."
+    },
+    "camera": {
+      "type": "enum",
+      "label": "Camera",
+      "default": "O4",
+      "options": ["O4", "O4 Pro"],
+      "live": true,
+      "when": { "enabled": [true] },
+      "help": "DJI O4: 117.6 deg diagonal (110.4 x 78.0 deg H x V). O4 Pro: 155 deg diagonal (151.5 x 131.3 deg), its widest FOV mode. Both assume the 16:9 live view."
+    },
+    "angle": {
+      "type": "int",
+      "label": "Camera uptilt",
+      "default": 0,
+      "min": -30,
+      "max": 60,
+      "step": 1,
+      "unit": "°",
+      "live": true,
+      "when": { "enabled": [true] },
+      "help": "How far the camera is tilted up from level, in degrees (0 = level, positive = up). Used with the aircraft's pitch to place the vector."
+    },
+    "opacity": {
+      "type": "int",
+      "label": "Opacity",
+      "default": 80,
+      "min": 10,
+      "max": 100,
+      "step": 5,
+      "unit": "%",
+      "live": true,
+      "when": { "enabled": [true] },
+      "help": "How solid the vector is over the picture. 100 = solid."
+    },
+    "flip_pitch": {
+      "type": "bool",
+      "label": "Invert pitch",
+      "default": false,
+      "live": true,
+      "when": { "enabled": [true] },
+      "help": "If the marker moves the wrong way when the aircraft pitches, switch this."
+    }
+  },
+  "home": {
+    "glyph": "display",
+    "idle": "Off",
+    "hint": "A flight-path vector over the picture",
+    "order": 630
+  },
+  "page": { "status": true }
+}
