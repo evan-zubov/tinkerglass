@@ -596,6 +596,18 @@ static void gauge(canvas *c, float x, float y0, float y1, int pct, int red_high)
     frame id = { 0.f, 0.f, 0.f, 1.f };     /* screen-aligned text */
     if (pct < 0) pct = 0;
     if (pct > 100) pct = 100;
+    if (pct > 0) {
+        /* The fill spans the whole frame and is drawn first; the frame goes over its edges, so
+         * there is no bright gap between the bar and the outline. Whole pixels, once each:
+         * overlapping anti-aliased rows would make the bar's alpha depend on where its top edge
+         * falls, i.e. on the value itself. */
+        const ink fill = gauge_ink(pct, red_high);
+        float top = y1 - (y1 - y0) * (float)pct / 100.f;
+        int xa = (int)ceilf(x - w * 0.5f), xb = (int)floorf(x + w * 0.5f);
+        int ya = (int)ceilf(top), yb = (int)floorf(y1);
+        for (int y = ya; y <= yb; y++)
+            for (int xx = xa; xx <= xb; xx++) plot(c, xx, y, &fill, 1.f);
+    }
     stroke(c, x - w * 0.5f, y0, x + w * 0.5f, y0, th);
     stroke(c, x - w * 0.5f, y1, x + w * 0.5f, y1, th);
     stroke(c, x - w * 0.5f, y0, x - w * 0.5f, y1, th);
@@ -604,16 +616,6 @@ static void gauge(canvas *c, float x, float y0, float y1, int pct, int red_high)
         float y = y1 - (y1 - y0) * (float)i * 0.25f;
         stroke(c, x - w * 0.5f - 5.f, y, x - w * 0.5f, y, 2.f);
         stroke(c, x + w * 0.5f, y, x + w * 0.5f + 5.f, y, 2.f);
-    }
-    if (pct > 0) {
-        /* whole pixels, once each: overlapping anti-aliased rows would make the bar's alpha
-         * depend on where its top edge falls, i.e. on the value itself */
-        const ink fill = gauge_ink(pct, red_high);
-        float top = y1 - (y1 - y0) * (float)pct / 100.f;
-        int xa = (int)ceilf(x - w * 0.5f + 1.8f), xb = (int)floorf(x + w * 0.5f - 1.8f);
-        int ya = (int)ceilf(top), yb = (int)floorf(y1) - 1;
-        for (int y = ya; y <= yb; y++)
-            for (int xx = xa; xx <= xb; xx++) plot(c, xx, y, &fill, 1.f);
     }
     char text[8];
     snprintf(text, sizeof text, "%d%%", pct);
