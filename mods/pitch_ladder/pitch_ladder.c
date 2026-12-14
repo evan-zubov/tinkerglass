@@ -437,6 +437,112 @@ static int face_load_pack(const char *path, fface *f) {
     return have;
 }
 
+
+/* ---- the stock DJI overlay atlas ------------------------------------------- */
+
+/* With `font=dji` the OSD Fonts mod serves nothing: the flight controller's OSD is drawn from
+ * DJI's own stock atlas (MxDisplayPortBFHDFont). The labels must use that same face, not the
+ * goggles' readout face (DuFontOSDFontSize32, which is the oblique one). Read DJI's atlas out of
+ * the running UI, exactly as osd_fonts' stock layer does. */
+typedef struct {                        /* ewextbmp.h XBmpFrameRes, 24 B */
+    int opq_x, opq_y, opq_w, opq_h;
+    unsigned int pixel1, pixel2;
+} ew_frame;
+
+typedef struct {                        /* ewextbmp.h XBmpRes, 80 B */
+    unsigned int magic;
+    int format;
+    int frame_w, frame_h;
+    int delay, frames;
+    const unsigned short *mapping;
+    const ew_frame *frame_res;
+    const void *pixel1, *pixel2;
+    const unsigned *clut;
+    int compressed;
+    const char *name;
+} ew_bmp;
+
+typedef struct {                        /* the 24-byte XVariant the UI passes around */
+    const void *entries;
+    long count;
+    long reserved;
+} ew_variant;
+
+typedef struct {                        /* one entry of that variant, 16 B */
+    int lang, style;
+    const void *block;
+    int reserved;
+} ew_entry;
+
+static unsigned char *stock_sheet(int *cw, int *ch, int *rows, int *base) {
+    const void *desc = dlsym(RTLD_DEFAULT, "MxDisplayPortBFHDFont");
+    if (!desc) return NULL;
+    const ew_variant *v = desc;
+    const ew_entry *e = v->entries;
+    const ew_bmp *b = e ? e->block : NULL;
+    if (!b || !b->pixel1 || b->frames < 1 || !b->frame_res || b->frame_w <= 0 || b->frame_h <= 0) return NULL;
+    const int fw = b->frame_w, fh = b->frame_h;
+    *cw = fw / 16;
+    *ch = *cw * 3 / 2;                  /* the stock HD cell is 36 x 54 */
+    if (*cw <= 0 || *ch <= 0 || fh < *ch) return NULL;
+    *rows = fh / *ch;
+    *base = *ch == 66 ? 51 : 42;
+    size_t bytes = (size_t)fw * (size_t)fh * 4u;
+    unsigned char *px = malloc(bytes);
+    if (!px) return NULL;
+    const unsigned char *src = (const unsigned char *)b->pixel1 + b->frame_res[0].pixel1;
+    if (ew_unpack(src, bytes, px, bytes) != 0) { free(px); return NULL; }
+    return px;
+}
+
+static int face_load_stock(fface *f) {
+    int cw, ch, rows, base;
+    unsigned char *px = stock_sheet(&cw, &ch, &rows, &base);
+    if (!px) return 0;
+    const int fw = cw * 16, fh = ch * rows;
+    const int sparse = rows == 4;       /* a text layer; the stock sheet is the full 16x10 grid */
+    int have = 0, dig = 0;
+    for (int code = 0x20; code <= 0x5f; code++) {
+        int tx = sparse ? code - 0x20 : code;
+        int x0 = (tx % 16) * cw, y0 = (tx / 16) * ch;
+        int xa = cw, xb = -1, ya = ch, yb = -1;
+        for (int y = 0; y < ch; y++)
+            for (int x = 0; x < cw; x++)
+                if (px[((size_t)(y0 + y) * fw + (x0 + x)) * 4 + 3] > 8) {
+                    if (x < xa) xa = x;
+                    if (x > xb) xb = x;
+                    if (y < ya) ya = y;
+                    if (y > yb) yb = y;
+                }
+        if (xb < xa) continue;
+        int w = xb - xa + 1, hh = yb - ya + 1;
+        unsigned char *cov = malloc((size_t)w * (size_t)hh);
+        if (!cov) continue;
+        for (int y = 0; y < hh; y++)
+            for (int x = 0; x < w; x++)
+                cov[(size_t)y * w + x] =
+                    px[((size_t)(y0 + ya + y) * fw + (x0 + xa + x)) * 4 + 3];
+        f->g[code].w = w;
+        f->g[code].h = hh;
+        f->g[code].ox = 0;
+        f->g[code].oy = ya - base;
+        f->g[code].adv = w + 3;
+        f->g[code].cov = cov;
+        have++;
+        if (code == '0') dig = hh;
+    }
+    free(px);
+    f->dig_h = dig > 6 ? dig : ch * 2 / 3;
+    const fglyph *zero = &f->g['0'];
+    fglyph *dash = &f->g['-'];
+    if (zero->cov && dash->cov) dash->oy = zero->oy + zero->h / 2 - dash->h / 2;
+    if (f->g['%'].cov && f->g['%'].h * 2 < f->dig_h) {
+        f->g['%'].alt = 1;
+        f->g['%'].adv = f->dig_h * 3 / 5 + 2;
+    }
+    return have;
+}
+
 /* UI thread: build a new set (the old one stays; a frame may still be reading it). */
 static void font_load(void *arg) {
     (void)arg;
@@ -446,10 +552,16 @@ static void font_load(void *arg) {
     fface *f = calloc(1, sizeof *f);
     if (!f) return;
     int have = 0;
-    if (strcmp(font, "dji") != 0 && face_path(font, path, sizeof path) == 0)
+    const char *from = "";
+    if (!strcmp(font, "dji")) {
+        have = face_load_stock(f);
+        from = "DJI's stock OSD atlas";
+    } else if (face_path(font, path, sizeof path) == 0) {
         have = face_load_pack(path, f);
+        from = path;
+    }
     if (have > 0) {
-        if (H) TG_LOG(H, TG_INFO, "labels: %d glyphs for font=%s from %s", have, font, path);
+        if (H) TG_LOG(H, TG_INFO, "labels: %d glyphs for font=%s from %s", have, font, from);
     } else {
         memset(f, 0, sizeof *f);
         have = face_load_ew(f);
