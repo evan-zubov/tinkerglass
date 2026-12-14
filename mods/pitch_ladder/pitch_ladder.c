@@ -190,7 +190,6 @@ static void segment(canvas *c, float x0, float y0, float x1, float y1, float th,
 }
 
 static void stroke(canvas *c, float x0, float y0, float x1, float y1, float th) {
-    segment(c, x0, y0, x1, y1, th + 1.8f, &SHADOW);
     segment(c, x0, y0, x1, y1, th, &HUD);
 }
 
