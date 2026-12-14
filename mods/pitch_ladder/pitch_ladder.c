@@ -726,8 +726,8 @@ static void gauge(canvas *c, float x, float y0, float y1, int pct, int red_high)
     stroke(c, x + w * 0.5f, y0, x + w * 0.5f, y1, th);
     for (int i = 1; i < 4; i++) {
         float y = y1 - (y1 - y0) * (float)i * 0.25f;
-        stroke(c, x - w * 0.5f - 5.f, y, x - w * 0.5f, y, 2.f);
-        stroke(c, x + w * 0.5f, y, x + w * 0.5f + 5.f, y, 2.f);
+        stroke(c, x - w * 0.5f - 5.f, y, x - w * 0.5f, y, th);
+        stroke(c, x + w * 0.5f, y, x + w * 0.5f + 5.f, y, th);
     }
     char text[8];
     snprintf(text, sizeof text, "%d%%", pct);
@@ -801,8 +801,8 @@ static void render(uint32_t *px, float pitch, float roll, int span, int width, i
         float hlen = len * 1.10f * 1.10f * 0.95f;   /* the rungs' span +10%, +10%, now -5% */
         if (hlen > half_w - 6.f) hlen = half_w - 6.f;
         const float hgap = rung_gap * 0.5f;
-        rung(&c, &f, -hlen, -hgap, hly, 5.6f);
-        rung(&c, &f, hgap, hlen, hly, 5.6f);
+        rung(&c, &f, -hlen, -hgap, hly, th);
+        rung(&c, &f, hgap, hlen, hly, th);
         for (int side = -1; side <= 1; side += 2) {
             float ax, ay, bx, by;
             project(&f, (float)side * hlen, hly, &ax, &ay);
