@@ -757,7 +757,7 @@ static void render(uint32_t *px, float pitch, float roll, int span, int width, i
     float len = widest * (float)(width < 10 ? 10 : width > 100 ? 100 : width) / 100.f;
     if (len < rung_gap + 40.f) len = rung_gap + 40.f;
     const float tick = 15.f;                   /* the claw at each rung's inner end */
-    const float th = 2.5f;
+    const float th = 5.f;
 
     /* the labelled rungs only: every 10 degrees */
     int p0 = (int)ceilf((pitch - (float)span) / 10.f) * 10;
@@ -801,8 +801,8 @@ static void render(uint32_t *px, float pitch, float roll, int span, int width, i
         float hlen = len * 1.10f * 1.10f * 0.95f;   /* the rungs' span +10%, +10%, now -5% */
         if (hlen > half_w - 6.f) hlen = half_w - 6.f;
         const float hgap = rung_gap * 0.5f;
-        rung(&c, &f, -hlen, -hgap, hly, 2.8f);
-        rung(&c, &f, hgap, hlen, hly, 2.8f);
+        rung(&c, &f, -hlen, -hgap, hly, 5.6f);
+        rung(&c, &f, hgap, hlen, hly, 5.6f);
         for (int side = -1; side <= 1; side += 2) {
             float ax, ay, bx, by;
             project(&f, (float)side * hlen, hly, &ax, &ay);
